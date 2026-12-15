@@ -3380,7 +3380,7 @@ function abrirLobby() {
 
 /* ---------- MULTIPLAYER ONLINE: salas e posição do segundo herói ---------- */
 const AURION_SERVER = 'wss://aurion-online.onrender.com/online';
-let onlineSocket = null, onlineRoom = '', onlineId = '', onlineReady = false;
+let onlineSocket = null, presenceSocket = null, onlineRoom = '', onlineId = '', onlineReady = false;
 let remoteAvatar = null, remoteTarget = null, lastOnlineSend = 0;
 function createRemoteAvatar() {
   if (remoteAvatar || !hero) return;
@@ -3417,7 +3417,9 @@ function connectOnline(action, roomCode = '') {
   if (remoteAvatar) remoteAvatar.visible = false;
   onlineStatus('Conectando ao servidor…');
   try {
-    const ws = new WebSocket(AURION_SERVER); onlineSocket = ws;
+    const savedToken = localStorage.getItem('aurionToken');
+    if (!savedToken) { onlineStatus('Entre na sua conta Aurion antes de criar ou entrar em uma sala.'); return; }
+    const ws = new WebSocket(AURION_SERVER + '?token=' + encodeURIComponent(savedToken)); onlineSocket = ws;
     ws.addEventListener('open', () => {
       if (onlineSocket !== ws) return;
       ws.send(JSON.stringify({ type: action, room: roomCode }));
@@ -3425,6 +3427,7 @@ function connectOnline(action, roomCode = '') {
     ws.addEventListener('message', event => {
       if (onlineSocket !== ws) return;
       let msg; try { msg = JSON.parse(event.data); } catch { return; }
+      if (msg.type === 'account-ready') { return; }
       if (msg.type === 'welcome') {
         onlineReady = true; onlineRoom = msg.room; onlineId = msg.id;
         const codeEl = $('onlineCode'); if (codeEl) codeEl.value = onlineRoom;
@@ -3477,8 +3480,41 @@ function updateOnline(dt) {
 function setupOnlineLobby() {
   if ($('onlinePanel')) return;
   const panel = document.createElement('div'); panel.id = 'onlinePanel';
-  panel.innerHTML = '<div class="onlineTitle">AURION ONLINE</div><button id="onlineCreate" type="button">CRIAR SALA</button><div class="onlineJoin"><input id="onlineCode" maxlength="5" placeholder="CÓDIGO DA SALA" autocomplete="off"><button id="onlineJoin" type="button">ENTRAR</button></div><div id="onlineStatus" role="status">Pronto para conectar</div>';
+  panel.innerHTML = '<div class="onlineTitle">AURION ONLINE</div><div id="accountBox"><div class="accountHead">CONTA DO JOGADOR</div><input id="accountNick" maxlength="20" placeholder="NICKNAME" autocomplete="username"><input id="accountPass" type="password" maxlength="72" placeholder="SENHA" autocomplete="current-password"><div class="accountActions"><button id="accountLogin" type="button">ENTRAR</button><button id="accountRegister" type="button">CRIAR CONTA</button></div><div id="accountStatus" role="status">Entre ou crie sua conta.</div><div id="friendsBox" hidden><div class="accountHead">AMIGOS</div><div class="friendAdd"><input id="friendNick" maxlength="20" placeholder="NICK DO AMIGO"><button id="friendAddBtn" type="button">+</button></div><div id="friendList"></div></div></div><button id="onlineCreate" type="button">CRIAR SALA</button><div class="onlineJoin"><input id="onlineCode" maxlength="5" placeholder="CÓDIGO DA SALA" autocomplete="off"><button id="onlineJoin" type="button">ENTRAR</button></div><div id="onlineStatus" role="status">Pronto para conectar</div>';
   $('lobbyUi').appendChild(panel);
+  function connectPresence() {
+    const token = localStorage.getItem('aurionToken'); if (!token) return;
+    if (presenceSocket && (presenceSocket.readyState === WebSocket.OPEN || presenceSocket.readyState === WebSocket.CONNECTING)) return;
+    try {
+      const ws = new WebSocket(AURION_SERVER + '?token=' + encodeURIComponent(token)); presenceSocket = ws;
+      ws.addEventListener('open', () => { if (presenceSocket === ws) ws.send(JSON.stringify({ type:'presence' })); });
+      ws.addEventListener('message', ev => { try { const msg = JSON.parse(ev.data); if (msg.type === 'account-ready') refreshFriends(); } catch {} });
+      ws.addEventListener('close', () => { if (presenceSocket === ws) presenceSocket = null; });
+    } catch {}
+  }
+  const accountToken = () => localStorage.getItem('aurionToken') || '';
+  const accountStatus = (msg) => { const el = $('accountStatus'); if (el) el.textContent = msg; };
+  async function accountRequest(path, method='GET', body=null) {
+    const headers = { 'Content-Type':'application/json' }; if (accountToken()) headers.Authorization = 'Bearer ' + accountToken();
+    const response = await fetch('https://aurion-online.onrender.com/api/' + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.error || 'Erro de conexão.'); return data;
+  }
+  async function refreshFriends() {
+    if (!accountToken()) return;
+    try { const data = await accountRequest('friends'); $('friendsBox').hidden = false; $('friendList').innerHTML = data.friends.length ? data.friends.map(f => '<div class="friendRow"><span>' + f.nickname.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c])) + '</span><b class="friendPresence ' + (f.online ? 'isOnline' : '') + '">' + (f.online ? 'ONLINE' : 'OFFLINE') + '</b></div>').join('') : '<div class="friendEmpty">Nenhum amigo ainda.</div>'; }
+    catch (e) { accountStatus(e.message); }
+  }
+  async function accountAction(kind) {
+    const nickname = $('accountNick').value.trim(), password = $('accountPass').value;
+    accountStatus(kind === 'register' ? 'Criando conta…' : 'Entrando…');
+    try { const data = await accountRequest(kind, 'POST', { nickname, password }); localStorage.setItem('aurionToken', data.token); accountStatus('Conectado como ' + data.player.nickname); connectPresence(); $('accountPass').value = ''; await refreshFriends(); }
+    catch (e) { accountStatus(e.message); }
+  }
+  $('accountLogin').addEventListener('click', () => accountAction('login'));
+  $('accountRegister').addEventListener('click', () => accountAction('register'));
+  $('friendAddBtn').addEventListener('click', async () => { const nickname = $('friendNick').value.trim(); if (!nickname) return; try { const data = await accountRequest('friends','POST',{nickname}); $('friendNick').value = ''; accountStatus('Amigo ' + data.nickname + ' adicionado!'); await refreshFriends(); } catch(e) { accountStatus(e.message); } });
+  if (accountToken()) { accountStatus('Sessão salva neste aparelho. Carregando amigos…'); connectPresence(); refreshFriends(); }
+  setInterval(refreshFriends, 5000);
   $('onlineCreate').addEventListener('click', () => connectOnline('create'));
   $('onlineJoin').addEventListener('click', () => {
     const code = ($('onlineCode').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
@@ -3628,6 +3664,19 @@ body.lobby #lobbyUi { display: block; }
 #app button.acao:active { background: #a80f18; }
 #app button.acao[hidden] { display: none; }
 #app.intro button.acao { opacity: 0; }
+
+
+#accountBox{margin:0 0 9px;padding:8px;background:rgba(2,5,13,.72);border:1px solid rgba(150,160,180,.3);border-radius:7px}
+#accountBox .accountHead{font:800 10px system-ui,sans-serif;letter-spacing:1.4px;color:#ff647a;margin:0 0 6px}
+#accountBox input{box-sizing:border-box;width:100%;margin:0 0 5px;background:rgba(0,0,0,.55);border:1px solid #53596a;border-radius:5px;color:#fff;padding:7px;font:600 11px system-ui,sans-serif}
+#accountBox .accountActions,.friendAdd{display:flex;gap:5px}
+#accountBox .accountActions button{flex:1;padding:7px 4px;font-size:9px}
+#accountStatus{font-size:10px;color:#d8d9e4;margin:6px 0;line-height:1.3}
+#friendsBox{border-top:1px solid rgba(255,255,255,.12);padding-top:7px;margin-top:6px}
+.friendAdd input{flex:1;min-width:0}
+.friendAdd button{width:32px;padding:4px!important;font-size:16px!important}
+.friendRow{display:flex;justify-content:space-between;align-items:center;padding:5px 2px;color:#fff;font-size:10px;border-bottom:1px solid rgba(255,255,255,.08)}
+.friendPresence{font-size:8px;color:#a4a8b4}.friendPresence.isOnline{color:#5cff9a}.friendEmpty{font-size:9px;color:#aeb2c0;padding:4px 0}
 
 #onlinePanel{pointer-events:auto;position:absolute;left:max(3vw,env(safe-area-inset-left,8px));bottom:max(5vh,calc(env(safe-area-inset-bottom,0px) + 12px));width:min(310px,48vw);padding:12px;background:rgba(8,10,24,.82);border:1px solid rgba(255,55,82,.7);border-left:3px solid #ff304f;border-radius:10px;color:#fff;font:600 12px system-ui,sans-serif;backdrop-filter:blur(8px);box-shadow:0 0 22px rgba(255,30,60,.18)}
 #onlinePanel .onlineTitle{font:900 13px Orbitron,system-ui,sans-serif;letter-spacing:2px;color:#ff5269;margin-bottom:8px}

@@ -1,0 +1,38 @@
+AURION ONLINE 2.0 — CONTAS E AMIGOS
+
+ESTE PACOTE ATUALIZA O SERVIDOR E O JOGO.
+Arquivos para colocar na raiz do repositório GitHub aurion-online:
+- server.js
+- package.json
+- game.html (dentro de aurion-release)
+
+PASSO A PASSO
+1. No GitHub, abra o repositório aurion-online.
+2. Substitua o arquivo server.js pelo server.js deste pacote.
+3. Substitua o package.json pelo package.json deste pacote.
+4. Substitua game.html pelo arquivo aurion-release/game.html deste pacote (na raiz do repositório, com o nome game.html).
+5. Faça commit na branch main e aguarde o Render ficar Live.
+6. No Render, abra aurion-online > Environment e adicione:
+   Key: JWT_SECRET
+   Value: YzTwMetwDY8prD48y0_gV_IkT9EikHMMH6cuumSMxKqrNCnoEMC7MHAA8jHAk2qJ
+   Salve. O Render fará novo deploy.
+
+IMPORTANTE SOBRE O BANCO
+- A variável DATABASE_URL que você já configurou deve continuar lá. Não a apague nem compartilhe.
+- O servidor cria automaticamente as tabelas de contas e amizades na primeira inicialização.
+- Não coloque DATABASE_URL nem JWT_SECRET no GitHub ou dentro do HTML.
+- Guarde o valor de JWT_SECRET em local privado. Se trocar esse valor, os jogadores precisarão entrar novamente.
+
+COMO TESTAR
+1. Abra a versão atualizada do jogo com internet.
+2. No painel AURION ONLINE, crie uma conta com nickname (3–20 letras/números/_) e senha (6–72 caracteres).
+3. Em outro aparelho, crie outra conta.
+4. Adicione o nickname do outro jogador no campo AMIGOS.
+5. Deixe o jogo aberto nos dois aparelhos. A lista atualiza o status online/offline aproximadamente a cada 5 segundos.
+6. Para jogar juntos, use CRIAR SALA e o código em ENTRAR.
+
+OBSERVAÇÕES
+- As senhas são armazenadas com derivação criptográfica scrypt, não em texto aberto.
+- As contas e amizades ficam no PostgreSQL. O status online depende de conexão ativa ao servidor.
+- O banco Free do Render que você criou informa expiração em 14/01/2027. Antes dessa data, faça upgrade ou exporte/backup para não perder as contas e amizades.
+- O sincronismo de jogo que já existia continua limitado a posição/rotação; este pacote não adiciona sincronização de dano, vida ou golpes.
