@@ -3398,36 +3398,61 @@ function onlineStatus(message) {
   const el = $('onlineStatus'); if (el) el.textContent = message;
 }
 function connectOnline(action, roomCode = '') {
-  if (onlineSocket && onlineSocket.readyState <= WebSocket.OPEN) {
+  roomCode = String(roomCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+  // Não derruba a conexão atual quando o criador tenta entrar no próprio código.
+  if (onlineReady && onlineSocket && onlineSocket.readyState === WebSocket.OPEN) {
+    if (action === 'join' && roomCode === onlineRoom) {
+      onlineStatus('Você já está nesta sala! Compartilhe o código ' + onlineRoom + ' com seu amigo.');
+      return;
+    }
+    if (action === 'create') {
+      onlineStatus('Você já está na sala ' + onlineRoom + '. Compartilhe o código com seu amigo.');
+      return;
+    }
+  }
+  if (onlineSocket && onlineSocket.readyState < WebSocket.CLOSING) {
     try { onlineSocket.close(); } catch {}
   }
-  onlineReady = false; onlineRoom = ''; onlineId = '';
+  onlineReady = false; onlineRoom = ''; onlineId = ''; remoteTarget = null;
+  if (remoteAvatar) remoteAvatar.visible = false;
   onlineStatus('Conectando ao servidor…');
   try {
     const ws = new WebSocket(AURION_SERVER); onlineSocket = ws;
-    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: action, room: roomCode })));
+    ws.addEventListener('open', () => {
+      if (onlineSocket !== ws) return;
+      ws.send(JSON.stringify({ type: action, room: roomCode }));
+    });
     ws.addEventListener('message', event => {
+      if (onlineSocket !== ws) return;
       let msg; try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.type === 'welcome') {
         onlineReady = true; onlineRoom = msg.room; onlineId = msg.id;
         const codeEl = $('onlineCode'); if (codeEl) codeEl.value = onlineRoom;
-        onlineStatus('Conectado! Sala ' + onlineRoom + '. Compartilhe o código.');
+        onlineStatus((action === 'create' ? 'Sala criada! Você já está nela. ' : 'Você entrou na sala! ') + 'Código: ' + onlineRoom + '. Aguardando seu amigo.');
       } else if (msg.type === 'peer-joined') {
-        createRemoteAvatar(); onlineStatus('Seu amigo entrou! Carregando jogador…');
+        createRemoteAvatar(); onlineStatus('Amigo conectado! Carregando o jogador…');
       } else if (msg.type === 'peer-left') {
         if (remoteAvatar) remoteAvatar.visible = false;
-        onlineStatus('Seu amigo saiu da sala.');
+        onlineStatus('Seu amigo saiu. A sala continua aberta para você.');
       } else if (msg.type === 'state') {
         createRemoteAvatar();
         if (remoteAvatar) {
           remoteTarget = { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw };
           remoteAvatar.visible = true;
         }
-      } else if (msg.type === 'error') onlineStatus(msg.message || 'Não foi possível entrar na sala.');
-      else if (msg.type === 'room-full') onlineStatus('Sala cheia. Só cabem 2 jogadores.');
+      } else if (msg.type === 'error') {
+        onlineReady = false;
+        onlineStatus(msg.message || 'Não foi possível entrar na sala. Confira o código e tente novamente.');
+      } else if (msg.type === 'room-full') onlineStatus('Sala cheia. Só cabem 2 jogadores.');
     });
-    ws.addEventListener('close', () => { onlineReady = false; onlineStatus('Desconectado. Toque para tentar novamente.'); });
-    ws.addEventListener('error', () => onlineStatus('Falha na conexão. Tente novamente em alguns segundos.'));
+    ws.addEventListener('close', () => {
+      if (onlineSocket !== ws) return;
+      onlineReady = false; onlineRoom = ''; onlineId = '';
+      onlineStatus('Conexão encerrada. Crie uma nova sala ou entre pelo código.');
+    });
+    ws.addEventListener('error', () => {
+      if (onlineSocket === ws) onlineStatus('Falha na conexão. Verifique a internet e tente novamente.');
+    });
   } catch (err) { onlineStatus('Não foi possível conectar ao servidor.'); }
 }
 function updateOnline(dt) {
@@ -3452,15 +3477,15 @@ function updateOnline(dt) {
 function setupOnlineLobby() {
   if ($('onlinePanel')) return;
   const panel = document.createElement('div'); panel.id = 'onlinePanel';
-  panel.innerHTML = '<div class="onlineTitle">AURION ONLINE</div><button id="onlineCreate" type="button">CRIAR SALA</button><div class="onlineJoin"><input id="onlineCode" maxlength="6" placeholder="CÓDIGO DA SALA" autocomplete="off"><button id="onlineJoin" type="button">ENTRAR</button></div><div id="onlineStatus" role="status">Pronto para conectar</div>';
+  panel.innerHTML = '<div class="onlineTitle">AURION ONLINE</div><button id="onlineCreate" type="button">CRIAR SALA</button><div class="onlineJoin"><input id="onlineCode" maxlength="5" placeholder="CÓDIGO DA SALA" autocomplete="off"><button id="onlineJoin" type="button">ENTRAR</button></div><div id="onlineStatus" role="status">Pronto para conectar</div>';
   $('lobbyUi').appendChild(panel);
   $('onlineCreate').addEventListener('click', () => connectOnline('create'));
   $('onlineJoin').addEventListener('click', () => {
-    const code = ($('onlineCode').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-    if (code.length < 4) { onlineStatus('Digite o código da sala.'); return; }
+    const code = ($('onlineCode').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    if (code.length !== 5) { onlineStatus('Digite o código da sala.'); return; }
     connectOnline('join', code);
   });
-  $('onlineCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); });
+  $('onlineCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); });
 }
 
 
